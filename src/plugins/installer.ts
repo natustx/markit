@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -25,6 +25,17 @@ export interface InstalledPlugin {
 }
 
 const PLUGINS_FILE = "plugins.json";
+
+function runCommand(
+  command: string,
+  args: string[],
+  options?: { cwd?: string },
+): void {
+  execFileSync(command, args, {
+    cwd: options?.cwd,
+    stdio: "pipe",
+  });
+}
 
 export function parsePluginSource(source: string): PluginSource {
   // npm:package@version
@@ -84,6 +95,9 @@ export function parsePluginSource(source: string): PluginSource {
     ) {
       url = `https://${url}`;
     }
+    if (url.startsWith("http://")) {
+      throw new Error("Insecure plugin sources must use https:// or ssh://");
+    }
     if (!url.endsWith(".git")) url += ".git";
 
     const name = subpath ? basename(subpath) : basename(url, ".git");
@@ -136,7 +150,7 @@ export async function installPlugin(
       const npmDir = join(pluginsDir, "npm");
       mkdirSync(npmDir, { recursive: true });
       const spec = parsed.ref ? `${parsed.name}@${parsed.ref}` : parsed.name;
-      execSync(`npm install ${spec}`, { cwd: npmDir, stdio: "pipe" });
+      runCommand("npm", ["install", spec], { cwd: npmDir });
       installPath = join(npmDir, "node_modules", parsed.name);
       break;
     }
@@ -149,16 +163,16 @@ export async function installPlugin(
         url.pathname.replace(/\.git$/, ""),
       );
       if (existsSync(gitDir)) {
-        execSync("git pull", { cwd: gitDir, stdio: "pipe" });
+        runCommand("git", ["pull"], { cwd: gitDir });
       } else {
         mkdirSync(join(gitDir, ".."), { recursive: true });
-        const refArg = parsed.ref ? `--branch ${parsed.ref}` : "";
-        execSync(`git clone ${refArg} ${parsed.url} ${gitDir}`, {
-          stdio: "pipe",
-        });
+        const cloneArgs = ["clone"];
+        if (parsed.ref) cloneArgs.push("--branch", parsed.ref);
+        cloneArgs.push(parsed.url || "", gitDir);
+        runCommand("git", cloneArgs);
       }
       if (existsSync(join(gitDir, "package.json"))) {
-        execSync("npm install", { cwd: gitDir, stdio: "pipe" });
+        runCommand("npm", ["install"], { cwd: gitDir });
       }
       installPath = parsed.subpath ? join(gitDir, parsed.subpath) : gitDir;
       break;
